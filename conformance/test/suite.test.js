@@ -40,6 +40,7 @@ const noticed = {
   'result-head': 'a read returns the head of the store, not of its result',
   'parsed-data': 'event data is returned unchanged',
   'dropped-metadata': 'id and metadata are kept or rejected, never dropped',
+  'dropped-content-type': 'the content type is kept or rejected, never dropped',
   'ignored-condition': 'a condition without after fails if any event matches',
   'racy-condition': 'of concurrent appends under one condition, exactly one succeeds',
   'split-append': 'no event appears behind one already read',

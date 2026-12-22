@@ -110,6 +110,7 @@ export function memoryServer({ token, capabilities = {}, faults = [], keepAliveM
     for (const event of added) {
       if (broken('split-append')) await sleep(1);
       if (broken('dropped-metadata')) delete event.metadata;
+      if (broken('dropped-content-type')) delete event.contentType;
       if (broken('parsed-data') && event.data?.startsWith('{')) event.data = JSON.stringify(JSON.parse(event.data));
       log.push({ position: position(log.length), recordedAt: new Date().toISOString(), event });
     }

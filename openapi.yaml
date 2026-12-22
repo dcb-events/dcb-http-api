@@ -122,7 +122,7 @@ paths:
                   value:
                     events:
                       - position: '7'
-                        event: { type: ReceiptScanned, tags: [], dataBase64: iVBORw0KGgo= }
+                        event: { type: ReceiptScanned, tags: [], dataBase64: iVBORw0KGgo=, contentType: image/png }
                     next: '7'
                     head: '1300'
                 emptyStore:
@@ -362,6 +362,12 @@ components:
           type: string
           contentEncoding: base64
           description: The opaque payload, if it is not valid UTF-8.
+        contentType:
+          type: string
+          pattern: '^[^\s/;,]+/[^\s/;,]+(\s*;.*)?$'
+          description: |
+            Media type of the payload. If left out, `application/json` if the
+            payload is valid UTF-8 and `application/octet-stream` otherwise.
         id:
           type: string
           minLength: 1

@@ -78,6 +78,47 @@ check('id and metadata are kept or rejected, never dropped', ['append'], async (
   }
 });
 
+check('the content type is kept or rejected, never dropped', ['append'], async ({ client }) => {
+  const binary = Buffer.from([0xff, 0x00]).toString('base64');
+  for (const payload of [
+    { data: '<a/>', contentType: 'application/xml; charset=utf-8' },
+    { dataBase64: binary, contentType: 'application/protobuf' },
+  ]) {
+    const tag = fresh('tag');
+    const body = { events: [{ type: 'T', tags: [tag], ...payload }] };
+    const { status } = await client.send('POST', '/append', { body });
+    const { events } = await client.readAll({ query: byTags(tag) });
+    if (status === 400) {
+      assert.equal(events.length, 0);
+      continue;
+    }
+    assert.equal(status, 200);
+    for (const [member, value] of Object.entries(payload)) assert.equal(events[0].event[member], value, member);
+    assert.equal(Object.values(events[0].event.metadata ?? {}).includes(payload.contentType), false, 'not in metadata');
+  }
+});
+
+check('the default content types are accepted and may be left out', ['append'], async ({ client }) => {
+  const binary = Buffer.from([0xff, 0x00]).toString('base64');
+  for (const [payload, standard] of [
+    [{ data: '{}' }, 'application/json'],
+    [{ dataBase64: binary }, 'application/octet-stream'],
+  ]) {
+    const tag = fresh('tag');
+    const plain = { type: 'T', tags: [tag], ...payload };
+    await client.append([plain, { ...plain, contentType: standard }]);
+    const { events } = await client.readAll({ query: byTags(tag) });
+    assert.equal(events.length, 2);
+    for (const read of events) assert.equal(read.event.contentType ?? standard, standard);
+  }
+});
+
+check('data need not match its content type', ['append'], async ({ client }) => {
+  const tag = fresh('tag');
+  await client.append([{ ...event('T', [tag], '{ no JSON'), contentType: 'application/json' }]);
+  assert.deepEqual(data((await client.readAll({ query: byTags(tag) })).events), ['{ no JSON']);
+});
+
 const invalidQueries = [
   {},
   { items: [] },
@@ -120,6 +161,7 @@ check('invalid appends are rejected and write nothing', ['append'], async ({ cli
     { events: [valid, { type: 'T', tags: [tag], dataBase64: '***' }] },
     { events: [valid, { ...valid, unknown: 1 }] },
     { events: [valid, { ...valid, metadata: { a: 1 } }] },
+    { events: [valid, { ...valid, contentType: 'json' }] },
     ...invalidQueries.map((failIfEventsMatch) => ({ events: [valid], condition: { failIfEventsMatch } })),
   ];
   for (const body of bodies) await client.problem(400, 'invalid-request', 'POST', '/append', { body });
