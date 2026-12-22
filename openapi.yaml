@@ -1,0 +1,566 @@
+openapi: 3.1.0
+info:
+  title: DCB HTTP API
+  version: 0.1.0-draft
+  summary: HTTP interface for event stores that support Dynamic Consistency Boundaries.
+  description: |
+    Lets tools and applications read from and append to any event store that
+    complies with the [DCB specification](https://dcb.events/specification/).
+
+    The rules that a schema cannot express are in `specification.md`, which
+    accompanies this file. Where the two differ, `specification.md` wins.
+servers:
+  - url: http://127.0.0.1:8080
+    description: Example. Every event store has a base URL of its own, which may contain a path.
+security:
+  - {}
+  - bearer: []
+tags:
+  - name: Store
+    description: What the store is and supports.
+  - name: Reading
+    description: Reading and following events.
+  - name: Writing
+    description: Appending events.
+
+paths:
+  /:
+    get:
+      operationId: getStoreInfo
+      tags: [Store]
+      summary: Describe the store and what it supports
+      responses:
+        '200':
+          description: Protocol version, store and capabilities.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StoreInfo' }
+              examples:
+                umadb:
+                  summary: A read-only gateway in front of UmaDB
+                  value:
+                    protocol: dcb-http-api
+                    version: '0.1'
+                    store: { name: UmaDB, version: 0.8.7 }
+                    capabilities:
+                      append: false
+                      idempotentAppend: false
+                      readBackwards: true
+                      subscribe: true
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/StoreUnavailable' }
+
+  /head:
+    get:
+      operationId: getHead
+      tags: [Reading]
+      summary: Get the position of the last event in the store
+      responses:
+        '200':
+          description: The head, `null` if the store is empty.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Head' }
+              examples:
+                events: { summary: A store with events, value: { head: '1300' } }
+                empty: { summary: An empty store, value: { head: null } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/StoreUnavailable' }
+
+  /read:
+    post:
+      operationId: readEvents
+      tags: [Reading]
+      summary: Read events matching a query, one page at a time
+      description: Safe and idempotent, although it uses `POST`. Clients may retry it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReadRequest' }
+            examples:
+              latest:
+                summary: The 50 latest events of a course
+                value:
+                  query:
+                    items:
+                      - types: [CourseDefined]
+                        tags: ['course:c1']
+                  backwards: true
+                  limit: 50
+              everything:
+                summary: Every event, oldest first
+                value: {}
+              nextPage:
+                summary: The next page of every event
+                value: { query: { all: true }, after: '1234' }
+      responses:
+        '200':
+          description: A page of events.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReadResponse' }
+              examples:
+                page:
+                  summary: One matching event, no further page
+                  value:
+                    events:
+                      - position: '1234'
+                        recordedAt: '2026-12-22T13:00:00Z'
+                        event:
+                          id: 0b9f6c1e-3d52-4c0e-9a57-5f1f0a7f2d11
+                          type: CourseDefined
+                          tags: ['course:c1']
+                          data: '{"capacity":10}'
+                          metadata: { correlationId: abc }
+                    next: null
+                    head: '1300'
+                binary:
+                  summary: An event whose data is not UTF-8 text
+                  value:
+                    events:
+                      - position: '7'
+                        event: { type: ReceiptScanned, tags: [], dataBase64: iVBORw0KGgo= }
+                    next: '7'
+                    head: '1300'
+                emptyStore:
+                  summary: An empty store
+                  value: { events: [], next: null, head: null }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '501': { $ref: '#/components/responses/NotSupported' }
+        '503': { $ref: '#/components/responses/StoreUnavailable' }
+
+  /events/{position}:
+    get:
+      operationId: getEvent
+      tags: [Reading]
+      summary: Get a single event by its position
+      parameters:
+        - name: position
+          in: path
+          required: true
+          description: The position, percent-encoded.
+          schema: { $ref: '#/components/schemas/Position' }
+          example: '1234'
+      responses:
+        '200':
+          description: The event.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SequencedEvent' }
+              examples:
+                event:
+                  value:
+                    position: '1234'
+                    event:
+                      type: CourseDefined
+                      tags: ['course:c1']
+                      data: '{"capacity":10}'
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: No event has this position.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              examples:
+                notFound:
+                  value:
+                    type: https://dcb.events/http-api/problems/event-not-found
+                    title: Event not found
+                    status: 404
+        '503': { $ref: '#/components/responses/StoreUnavailable' }
+
+  /append:
+    post:
+      operationId: appendEvents
+      tags: [Writing]
+      summary: Append events atomically, optionally under a condition
+      description: |
+        Available if the capability `append` is `true`. After a `5xx` response
+        or a lost connection the outcome is unknown.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AppendRequest' }
+            examples:
+              conditional:
+                summary: Define a course unless it was changed since position 1300
+                value:
+                  events:
+                    - type: CourseDefined
+                      tags: ['course:c1']
+                      data: '{"capacity":10}'
+                  condition:
+                    failIfEventsMatch:
+                      items:
+                        - tags: ['course:c1']
+                    after: '1300'
+              unconditional:
+                summary: Append without a condition
+                value:
+                  events:
+                    - type: PageVisited
+                      tags: []
+                      data: ''
+      responses:
+        '200':
+          description: All events were appended.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AppendResponse' }
+              examples:
+                appended: { value: { position: '1301' } }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: The append condition failed. Nothing was appended.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              examples:
+                conditionFailed:
+                  value:
+                    type: https://dcb.events/http-api/problems/append-condition-failed
+                    title: Append condition failed
+                    status: 409
+        '413':
+          description: The request or one of its events is too large. Nothing was appended.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              examples:
+                tooLarge:
+                  value:
+                    type: https://dcb.events/http-api/problems/content-too-large
+                    title: Content too large
+                    status: 413
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '501': { $ref: '#/components/responses/NotSupported' }
+        '503': { $ref: '#/components/responses/StoreUnavailable' }
+
+  /subscribe:
+    post:
+      operationId: subscribeToEvents
+      tags: [Reading]
+      summary: Stream matching events, past and future
+      description: |
+        Available if the capability `subscribe` is `true`. The response is a
+        stream of Server-Sent Events that stays open.
+
+        - `event: event` carries a `SequencedEvent` as single-line JSON in
+          `data` and its position in `id`.
+        - `event: error` carries a `Problem`. The server then closes the stream.
+        - Comment lines keep the connection alive.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SubscribeRequest' }
+            examples:
+              live:
+                summary: Events of a course after position 1300
+                value:
+                  query:
+                    items:
+                      - tags: ['course:c1']
+                  after: '1300'
+              fromStart:
+                summary: Every event from the beginning
+                value: {}
+      responses:
+        '200':
+          description: The stream.
+          content:
+            text/event-stream:
+              schema: { type: string }
+              examples:
+                stream:
+                  value: |+
+                    : keep-alive
+
+                    event: event
+                    id: 1301
+                    data: {"position":"1301","event":{"type":"CourseDefined","tags":["course:c1"],"data":"{\"capacity\":10}"}}
+
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '501': { $ref: '#/components/responses/NotSupported' }
+        '503': { $ref: '#/components/responses/StoreUnavailable' }
+
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+
+  schemas:
+    Position:
+      type: string
+      minLength: 1
+      description: |
+        A sequence position. Opaque: clients compare positions for equality
+        only and never parse, order or calculate with them.
+    Tags:
+      type: array
+      items: { type: string }
+      description: A set. The order has no meaning.
+    Query:
+      description: Which events to match. Items are combined with OR.
+      oneOf:
+        - title: Matching items
+          type: object
+          required: [items]
+          additionalProperties: false
+          properties:
+            items:
+              type: array
+              minItems: 1
+              items: { $ref: '#/components/schemas/QueryItem' }
+        - title: Every event
+          type: object
+          required: [all]
+          additionalProperties: false
+          properties:
+            all: { const: true }
+    QueryItem:
+      type: object
+      description: |
+        Matches an event that has one of the `types` and all of the `tags`.
+        A member that is left out does not restrict the match.
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        types:
+          type: array
+          minItems: 1
+          items: { type: string, minLength: 1 }
+        tags:
+          type: array
+          minItems: 1
+          items: { type: string }
+    Event:
+      type: object
+      required: [type, tags]
+      properties:
+        type: { type: string, minLength: 1 }
+        tags: { $ref: '#/components/schemas/Tags' }
+        data:
+          type: string
+          description: The opaque payload, if it is valid UTF-8. JSON payloads are JSON text in this string.
+        dataBase64:
+          type: string
+          contentEncoding: base64
+          description: The opaque payload, if it is not valid UTF-8.
+        id:
+          type: string
+          minLength: 1
+          description: Unique identifier assigned by the client. Should be a UUID.
+        metadata:
+          type: object
+          additionalProperties: { type: string }
+          description: Context such as a correlation id, which queries do not match.
+      oneOf:
+        - required: [data]
+        - required: [dataBase64]
+    NewEvent:
+      $ref: '#/components/schemas/Event'
+      description: An event to append. Unknown members are rejected.
+      unevaluatedProperties: false
+    SequencedEvent:
+      type: object
+      required: [position, event]
+      properties:
+        position: { $ref: '#/components/schemas/Position' }
+        recordedAt:
+          type: string
+          format: date-time
+          description: When the store recorded the event. Left out if the store does not keep it.
+        event: { $ref: '#/components/schemas/Event' }
+    ReadRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        query:
+          $ref: '#/components/schemas/Query'
+          description: Every event if left out.
+        after:
+          $ref: '#/components/schemas/Position'
+          description: Exclusive. Forwards, only later events are read; backwards, only earlier ones.
+        backwards:
+          type: boolean
+          default: false
+          description: Newest first. Requires the capability `readBackwards`.
+        limit:
+          type: integer
+          minimum: 1
+          description: The most events to return. The server may return fewer.
+    ReadResponse:
+      type: object
+      required: [events, next, head]
+      properties:
+        events:
+          type: array
+          items: { $ref: '#/components/schemas/SequencedEvent' }
+        next:
+          type: [string, 'null']
+          description: The `after` value of the next page, `null` if there is none.
+        head:
+          type: [string, 'null']
+          description: The head no later than this read, `null` if the store was empty.
+    Head:
+      type: object
+      required: [head]
+      properties:
+        head: { type: [string, 'null'] }
+    AppendCondition:
+      type: object
+      required: [failIfEventsMatch]
+      additionalProperties: false
+      properties:
+        failIfEventsMatch: { $ref: '#/components/schemas/Query' }
+        after:
+          $ref: '#/components/schemas/Position'
+          description: Events up to and including this position are ignored. If left out, none are.
+    AppendRequest:
+      type: object
+      required: [events]
+      additionalProperties: false
+      properties:
+        events:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/NewEvent' }
+        condition: { $ref: '#/components/schemas/AppendCondition' }
+    AppendResponse:
+      type: object
+      required: [position]
+      properties:
+        position:
+          $ref: '#/components/schemas/Position'
+          description: The position of the last appended event.
+    SubscribeRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        query:
+          $ref: '#/components/schemas/Query'
+          description: Every event if left out.
+        after:
+          $ref: '#/components/schemas/Position'
+          description: Exclusive. If left out, the stream starts with the first event.
+    StoreInfo:
+      type: object
+      required: [protocol, version, store, capabilities]
+      properties:
+        protocol: { const: dcb-http-api }
+        version:
+          type: string
+          pattern: '^\d+\.\d+$'
+          description: The version of this specification.
+        store:
+          type: object
+          required: [name]
+          properties:
+            name: { type: string }
+            version: { type: string }
+        capabilities: { $ref: '#/components/schemas/Capabilities' }
+    Capabilities:
+      type: object
+      required: [append, idempotentAppend, readBackwards, subscribe]
+      properties:
+        append: { type: boolean, description: '`POST /append` is available.' }
+        idempotentAppend: { type: boolean, description: A repeated conditional append is recognised by its event ids. }
+        readBackwards: { type: boolean, description: '`POST /read` accepts `backwards`.' }
+        subscribe: { type: boolean, description: '`POST /subscribe` is available.' }
+    Problem:
+      type: object
+      description: Problem Details as defined by RFC 9457.
+      required: [type, title, status]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string, description: For humans. Clients must not parse it. }
+
+  responses:
+    InvalidRequest:
+      description: The request is malformed or names an unknown member.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          examples:
+            emptyQuery:
+              value:
+                type: https://dcb.events/http-api/problems/invalid-request
+                title: Invalid request
+                status: 400
+                detail: query.items must contain at least one item
+    Unauthorized:
+      description: The bearer token is missing or invalid.
+      headers:
+        WWW-Authenticate: { schema: { type: string }, example: Bearer }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          examples:
+            unauthorized:
+              value:
+                type: https://dcb.events/http-api/problems/unauthorized
+                title: Unauthorized
+                status: 401
+    Forbidden:
+      description: The client may not perform this operation.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          examples:
+            forbidden:
+              value:
+                type: https://dcb.events/http-api/problems/forbidden
+                title: Forbidden
+                status: 403
+    UnsupportedMediaType:
+      description: The request body is not `application/json`.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          examples:
+            unsupported:
+              value:
+                type: https://dcb.events/http-api/problems/unsupported-media-type
+                title: Unsupported media type
+                status: 415
+    NotSupported:
+      description: The server lacks the capability that this request needs.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          examples:
+            backwards:
+              value:
+                type: https://dcb.events/http-api/problems/not-supported
+                title: Not supported
+                status: 501
+                detail: This store reads forwards only
+    StoreUnavailable:
+      description: The store cannot be reached or failed.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          examples:
+            unavailable:
+              value:
+                type: https://dcb.events/http-api/problems/store-unavailable
+                title: Store unavailable
+                status: 503
