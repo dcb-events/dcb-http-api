@@ -4,6 +4,8 @@
 import { createServer } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
+import { sampleEvents } from './sample-events.js';
 import { mismatch } from './schemas.js';
 
 const PROBLEMS = 'https://dcb.events/http-api/problems/';
@@ -42,10 +44,18 @@ function normalise({ dataBase64, ...event }) {
 }
 
 /**
- * `capabilities` switches capabilities off. `faults` breaks the server on
- * purpose, for the tests of the suite.
+ * `events` are in the store from the start. `allowedOrigins` may call the server
+ * from a browser. `capabilities` switches capabilities off. `faults` breaks the
+ * server on purpose, for the tests of the suite.
  */
-export function memoryServer({ token, capabilities = {}, faults = [], keepAliveMs = 15_000 } = {}) {
+export function memoryServer({
+  token,
+  events: initial = [],
+  allowedOrigins = [],
+  capabilities = {},
+  faults = [],
+  keepAliveMs = 15_000,
+} = {}) {
   const able = { append: true, idempotentAppend: true, readBackwards: true, subscribe: true, ...capabilities };
   const broken = (fault) => faults.includes(fault);
   const log = [];
@@ -58,6 +68,8 @@ export function memoryServer({ token, capabilities = {}, faults = [], keepAliveM
     if (!found) throw invalid(`${value} is not a position`);
     return Number(found[1]) - 1;
   };
+  const record = (event) => log.push({ position: position(log.length), recordedAt: new Date().toISOString(), event });
+  initial.map(normalise).forEach(record);
   const head = () => (log.length === 0 ? null : position(log.length - 1));
   const need = (capability) => {
     if (!able[capability]) throw new Problem(501, 'not-supported', 'Not supported', `${capability} is not available`);
@@ -112,7 +124,7 @@ export function memoryServer({ token, capabilities = {}, faults = [], keepAliveM
       if (broken('dropped-metadata')) delete event.metadata;
       if (broken('dropped-content-type')) delete event.contentType;
       if (broken('parsed-data') && event.data?.startsWith('{')) event.data = JSON.stringify(JSON.parse(event.data));
-      log.push({ position: position(log.length), recordedAt: new Date().toISOString(), event });
+      record(event);
     }
     for (const notify of listeners) notify();
     return { position: head() };
@@ -199,6 +211,19 @@ export function memoryServer({ token, capabilities = {}, faults = [], keepAliveM
       });
       response.end(JSON.stringify(value));
     };
+    const { origin } = request.headers;
+    if (allowedOrigins.length > 0) response.setHeader('vary', 'Origin');
+    if (allowedOrigins.includes(origin)) {
+      response.setHeader('access-control-allow-origin', origin);
+      // A preflight request never carries the token, so it is answered before the check.
+      if (request.method === 'OPTIONS') {
+        response.writeHead(204, {
+          'access-control-allow-methods': 'GET, POST',
+          'access-control-allow-headers': 'authorization, content-type',
+        });
+        return void response.end();
+      }
+    }
     try {
       const value = await answer(request, response);
       if (value !== undefined) send(200, 'application/json', value);
@@ -211,9 +236,55 @@ export function memoryServer({ token, capabilities = {}, faults = [], keepAliveM
   });
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const port = Number(process.env.PORT ?? 8080);
-  memoryServer({ token: process.env.DCB_HTTP_API_TOKEN }).listen(port, '127.0.0.1', () => {
-    console.log(`Listening on http://127.0.0.1:${port}`);
+const usage = `Usage: npm run memory-server -- [options]
+
+  --port <port>            default 8080 (or PORT)
+  --token <token>          require this bearer token (or DCB_HTTP_API_TOKEN)
+  --sample                 start with a few sample events
+  --allow-origin <origin>  let web pages of this origin call the server, repeatable
+  --read-only              switch off appending
+
+Keeps its events in memory and listens on 127.0.0.1 only. Not for real data.`;
+
+function main() {
+  let values;
+  try {
+    ({ values } = parseArgs({
+      options: {
+        port: { type: 'string', default: process.env.PORT ?? '8080' },
+        token: { type: 'string', default: process.env.DCB_HTTP_API_TOKEN },
+        sample: { type: 'boolean' },
+        'allow-origin': { type: 'string', multiple: true, default: [] },
+        'read-only': { type: 'boolean' },
+        help: { type: 'boolean' },
+      },
+    }));
+    for (const origin of values['allow-origin']) {
+      // Browsers send the bare origin, so anything else would silently never match.
+      if (!URL.canParse(origin) || new URL(origin).origin !== origin) {
+        throw new Error(`${origin} is not an origin such as http://localhost:5173`);
+      }
+    }
+    if (!/^\d+$/.test(values.port) || Number(values.port) > 65535) throw new Error(`${values.port} is not a port`);
+  } catch (error) {
+    console.error(`${error.message}\n\n${usage}`);
+    process.exit(2);
+  }
+  if (values.help) return console.log(usage);
+
+  const server = memoryServer({
+    token: values.token,
+    events: values.sample ? sampleEvents : [],
+    allowedOrigins: values['allow-origin'],
+    capabilities: values['read-only'] ? { append: false, idempotentAppend: false } : {},
+  });
+  server.on('error', (error) => {
+    console.error(error.message);
+    process.exit(1);
+  });
+  server.listen(Number(values.port), '127.0.0.1', () => {
+    console.log(`Listening on http://127.0.0.1:${server.address().port}`);
   });
 }
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
