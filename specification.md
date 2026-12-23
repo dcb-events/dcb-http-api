@@ -41,6 +41,23 @@ Event data is opaque to the server. An event has either `data`, for valid UTF-8,
 
 `tags` is always present, even if it is empty. `id`, `metadata` and `recordedAt` are optional. A server that cannot store an `id` or `metadata` sent by a client MUST reject the append with `400` rather than drop them.
 
+### Content type of event data
+
+The optional `contentType` is the media type of the event data, such as `application/json` or `application/protobuf`. It describes the original bytes. Whether they are sent as `data` or `dataBase64` depends only on whether they are valid UTF-8, never on `contentType`.
+
+If `contentType` is left out, a default applies that depends on the original bytes:
+
+| Event data | Default |
+| --- | --- |
+| Valid UTF-8, so the server returns `data` | `application/json` |
+| Anything else, so the server returns `dataBase64` | `application/octet-stream`, because it cannot be JSON |
+
+- A server MUST NOT check whether the data matches the content type. A client MUST cope with data that does not, for example by showing it as plain text.
+- A server MUST return the `contentType` that was sent. If it equals the default, the server MAY leave it out, and it MAY add the default where none was sent.
+- A server MAY keep the content type wherever its store has room, such as in the store's metadata. It MUST then return it as `contentType` and not in `metadata`.
+- A server that cannot keep content types MUST accept the default and reject any other with `400`.
+- A server that knows the content type of an event that was not appended through this interface SHOULD return it.
+
 ### Queries
 
 - `{"items": [...]}` matches events that match at least one item. An event matches an item if it has one of its `types` and all of its `tags`.

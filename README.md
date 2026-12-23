@@ -6,5 +6,6 @@ An HTTP interface for event stores that comply with the [DCB specification](http
 
 - [`specification.md`](specification.md): the rules
 - [`openapi.yaml`](openapi.yaml): the messages, as an OpenAPI 3.1 description
+- [`conformance`](conformance): tests that check any server against the specification
 
 This repository holds the parts that are independent of a store. Implementations for concrete stores live elsewhere.
