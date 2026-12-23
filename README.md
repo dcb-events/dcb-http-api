@@ -21,8 +21,9 @@ flowchart LR
 | [`specification.md`](specification.md) | The rules. Read this first if you implement a server or a client. |
 | [`openapi.yaml`](openapi.yaml) | The messages, as an OpenAPI 3.1 description. |
 | [`conformance`](conformance) | Tests that check any server against the specification, and a small server to develop clients with. |
+| [`gateway`](gateway) | A Rust library to build gateways with. It only lacks the event store. |
 
-Everything here is independent of a concrete store. Gateways and other implementations live in repositories of their own.
+Everything here is independent of a concrete store. Gateways for concrete stores and other implementations live in repositories of their own.
 
 ## The interface at a glance
 
@@ -165,7 +166,7 @@ These rules are easy to miss:
 
 ## Implement a server
 
-1. Read the [specification](specification.md). [`memory-server.js`](conformance/src/memory-server.js) shows the whole interface in one file.
+1. Read the [specification](specification.md). [`memory-server.js`](conformance/src/memory-server.js) shows the whole interface in one file. For a gateway in Rust, the [`gateway`](gateway) library already does the HTTP part.
 2. Start with `GET /`, `GET /head`, `POST /read` and `GET /events/{position}`. Report everything else as unsupported in `GET /` and answer it with `501`.
 3. Run the [conformance tests](conformance) against a store whose events do not matter, since they write to it:
 
@@ -194,7 +195,7 @@ Everyone is welcome to take part, especially authors of event stores and of tool
 - Keep to one topic and explain why the change is needed.
 - Change `specification.md`, `openapi.yaml` and the conformance tests together, so that they never contradict each other. A new check needs a fault in the memory server that it notices.
 - Say so if the change breaks existing servers or clients.
-- Run `npm run lint-spec` and `npm test` in `conformance`. The tests cover the suite, the memory server and the examples above.
+- Run `npm run lint-spec` and `npm test` in `conformance`, and `cargo test` in `gateway` if you change it. The tests cover the suite, the memory server and the examples above.
 - A maintainer reviews and merges.
 
 Issues, pull requests and everything in this repository are in English.
