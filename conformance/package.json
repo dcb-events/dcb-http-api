@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Checks a server against the DCB HTTP API specification",
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=22"

@@ -9,6 +9,9 @@ info:
 
     The rules that a schema cannot express are in `specification.md`, which
     accompanies this file. Where the two differ, `specification.md` wins.
+  license:
+    name: MIT
+    identifier: MIT
 servers:
   - url: http://127.0.0.1:8080
     description: Example. Every event store has a base URL of its own, which may contain a path.

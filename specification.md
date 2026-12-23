@@ -2,7 +2,7 @@
 
 **Version 0.1, draft**
 
-This document defines an HTTP interface for event stores that comply with the [DCB specification](https://dcb.events/specification/). It lets tools, such as an event explorer, work with any of them. A store can offer the interface itself or have a gateway in front of it. "Server" means either.
+This document defines an HTTP interface for event stores that comply with the [DCB specification](https://dcb.events/specification/). It lets tools and applications work with any of them. A store can offer the interface itself or have a gateway in front of it. "Server" means either.
 
 [`openapi.yaml`](openapi.yaml) defines the messages. This document adds the rules a schema cannot express and wins where the two differ. The key words MUST, MUST NOT, SHOULD and MAY are used as in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
 
