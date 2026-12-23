@@ -2,13 +2,12 @@
 
 An HTTP interface for event stores that comply with the [DCB specification](https://dcb.events/specification/).
 
-Every event store has a protocol and client libraries of its own. A tool such as an event explorer therefore has to be built again for each of them. With this interface it is built once and works with any store that offers it, either itself or through a gateway in front of it.
+Every event store has a protocol and client libraries of its own. A tool that works with events therefore has to be built again for each of them. With this interface it is built once and works with any store that offers it, either itself or through a gateway in front of it.
 
 ```mermaid
 flowchart LR
-  explorer[Event explorer] -->|DCB HTTP API| gateway[Gateway]
-  scripts[Scripts, other tools] -->|DCB HTTP API| gateway
-  explorer -->|DCB HTTP API| native[Store with built-in support]
+  client[Tool or application] -->|DCB HTTP API| gateway[Gateway]
+  client -->|DCB HTTP API| native[Store with built-in support]
   gateway -->|protocol of the store| store[Event store]
 ```
 
