@@ -22,8 +22,12 @@ const check = (name, needs, run) => checks.push({ name, needs, run });
 
 // Store and head
 
-check('GET / describes the store', [], async ({ client }) => {
-  assert.equal((await client.info()).version, '0.1');
+check('GET / describes the server and the store', [], async ({ client }) => {
+  const { version, capabilities } = await client.info();
+  assert.equal(version, '0.1');
+  if (capabilities.idempotentAppend) {
+    assert.ok(capabilities.append && capabilities.eventId, 'idempotentAppend needs append and eventId');
+  }
 });
 
 check('head is the position of the last event', ['append'], async ({ client }) => {
@@ -40,7 +44,7 @@ check('event data is returned unchanged', ['append'], async ({ client }) => {
   assert.deepEqual(data((await client.readAll({ query: byTags(tag) })).events), payloads);
 });
 
-check('binary event data is returned unchanged', ['append'], async ({ client }) => {
+check('binary event data is returned unchanged', ['append', 'binaryData'], async ({ client }) => {
   const tag = fresh('tag');
   const binary = Buffer.from([0xff, 0x00, 0xfe, 0x80]).toString('base64');
   await client.append([{ type: 'T', tags: [tag], dataBase64: binary }]);
@@ -63,47 +67,55 @@ check('type and tags are returned', ['append'], async ({ client }) => {
   assert.deepEqual(new Set(events[0].event.tags), new Set([a, b]));
 });
 
-check('id and metadata are kept or rejected, never dropped', ['append'], async ({ client }) => {
-  for (const extra of [{ id: randomUUID() }, { metadata: { correlationId: 'ä 1' } }]) {
+check('id and metadata are returned', ['append'], async ({ client, capabilities }) => {
+  const extras = [
+    capabilities.eventId && { id: randomUUID() },
+    capabilities.metadata && { metadata: { correlationId: 'ä 1' } },
+  ].filter(Boolean);
+  for (const extra of extras) {
     const tag = fresh('tag');
-    const body = { events: [{ ...event('T', [tag]), ...extra }] };
-    const { status } = await client.send('POST', '/append', { body });
+    await client.append([{ ...event('T', [tag]), ...extra }]);
     const { events } = await client.readAll({ query: byTags(tag) });
-    if (status === 400) {
-      assert.equal(events.length, 0);
-      continue;
-    }
-    assert.equal(status, 200);
     for (const [member, value] of Object.entries(extra)) assert.deepEqual(events[0].event[member], value, member);
   }
 });
 
-check('the content type is kept or rejected, never dropped', ['append'], async ({ client }) => {
+check('the content type is returned', ['append', 'contentType'], async ({ client, capabilities }) => {
   const binary = Buffer.from([0xff, 0x00]).toString('base64');
   for (const payload of [
     { data: '<a/>', contentType: 'application/xml; charset=utf-8' },
-    { dataBase64: binary, contentType: 'application/protobuf' },
-  ]) {
+    capabilities.binaryData && { dataBase64: binary, contentType: 'application/protobuf' },
+  ].filter(Boolean)) {
     const tag = fresh('tag');
-    const body = { events: [{ type: 'T', tags: [tag], ...payload }] };
-    const { status } = await client.send('POST', '/append', { body });
+    await client.append([{ type: 'T', tags: [tag], ...payload }]);
     const { events } = await client.readAll({ query: byTags(tag) });
-    if (status === 400) {
-      assert.equal(events.length, 0);
-      continue;
-    }
-    assert.equal(status, 200);
     for (const [member, value] of Object.entries(payload)) assert.equal(events[0].event[member], value, member);
     assert.equal(Object.values(events[0].event.metadata ?? {}).includes(payload.contentType), false, 'not in metadata');
   }
 });
 
-check('the default content types are accepted and may be left out', ['append'], async ({ client }) => {
+check('what the store cannot keep is rejected, never dropped', ['append'], async ({ client, capabilities }) => {
+  const tag = fresh('tag');
+  const binary = Buffer.from([0xff, 0x00]).toString('base64');
+  for (const [capability, members] of [
+    ['eventId', { data: '', id: randomUUID() }],
+    ['metadata', { data: '', metadata: { a: 'b' } }],
+    ['contentType', { data: '', contentType: 'text/plain' }],
+    ['binaryData', { dataBase64: binary }],
+  ]) {
+    if (capabilities[capability]) continue;
+    const body = { events: [event('T', [tag]), { type: 'T', tags: [tag], ...members }] };
+    await client.problem(501, 'not-supported', 'POST', '/append', { body });
+  }
+  assert.deepEqual((await client.readAll({ query: byTags(tag) })).events, []);
+});
+
+check('the default content types are accepted and may be left out', ['append'], async ({ client, capabilities }) => {
   const binary = Buffer.from([0xff, 0x00]).toString('base64');
   for (const [payload, standard] of [
     [{ data: '{}' }, 'application/json'],
-    [{ dataBase64: binary }, 'application/octet-stream'],
-  ]) {
+    capabilities.binaryData && [{ dataBase64: binary }, 'application/octet-stream'],
+  ].filter(Boolean)) {
     const tag = fresh('tag');
     const plain = { type: 'T', tags: [tag], ...payload };
     await client.append([plain, { ...plain, contentType: standard }]);
@@ -253,6 +265,14 @@ check('pages are complete and free of duplicates', ['append'], async ({ client }
     assert.ok(page.events.length <= limit, `at most ${limit} events`);
     assert.deepEqual((await client.readAll({ query, limit })).events, all, `limit ${limit}`);
   }
+});
+
+check('a page holds no more events than the server says', ['append'], async ({ client }) => {
+  const { limits } = await client.info();
+  if (limits?.pageSize === undefined) return;
+  await client.append([event(fresh('T'), []), event(fresh('T'), [])]);
+  const { events } = await client.read({ limit: limits.pageSize + 1 });
+  assert.ok(events.length <= limits.pageSize, `${events.length} events`);
 });
 
 check('reading backwards returns the newest events first', ['append', 'readBackwards'], async ({ client }) => {

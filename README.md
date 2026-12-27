@@ -29,14 +29,14 @@ Everything here is independent of a concrete store. Gateways for concrete stores
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /` | Describe the store and its capabilities |
+| `GET /` | Describe the server, the store, its capabilities and limits |
 | `GET /head` | Position of the last event |
 | `POST /read` | Read events that match a query, one page at a time |
 | `GET /events/{position}` | Read one event |
 | `POST /append` | Append events, optionally under a condition |
 | `POST /subscribe` | Stream past and new events (Server-Sent Events) |
 
-Appending, subscribing and reading backwards are optional. `GET /` tells which of them a server supports.
+Appending, subscribing and reading backwards are optional, and not every store keeps event ids, metadata, content types or binary data. `GET /` tells what a server supports.
 
 ## Try it
 
@@ -159,6 +159,7 @@ The sample events include the less common cases: other content types, binary dat
 
 These rules are easy to miss:
 
+- Decide by the `capabilities` in `GET /` what you offer, never by the name of the store.
 - Positions are opaque strings. Do not parse, compare or calculate with them.
 - Follow `next` until it is `null`. A page may hold fewer events than `limit`, or none.
 - Use the `head` of the *first* page as `after` of an append condition, not the position of the last event you read.

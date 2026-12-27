@@ -9,6 +9,6 @@ mod message;
 mod server;
 mod store;
 
-pub use message::{AppendCondition, Event, Position, Query, QueryItem, SequencedEvent, is_media_type};
+pub use message::{AppendCondition, Event, Position, Query, QueryItem, SequencedEvent, Software, is_media_type};
 pub use server::{ServerOptions, run};
 pub use store::{Capabilities, EventStore, Page, Selection, StoreError, Subscription, bounded};

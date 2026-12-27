@@ -26,17 +26,18 @@ struct Options {
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
     let options = Options::parse();
-    dcb_http_gateway::run(options.server, MyStore::connect(options.store)).await
+    let gateway = Software { name: env!("CARGO_PKG_NAME"), version: env!("CARGO_PKG_VERSION") };
+    dcb_http_gateway::run(gateway, options.server, MyStore::connect(options.store)).await
 }
 ```
 
-`EventStore` has five methods: `version`, `head`, `read`, `append` and, if the store can, `subscribe`. Requests are validated before they get there, and what the store does not report in `CAPABILITIES` is answered with `501`.
+`EventStore` has five methods: `version`, `head`, `read`, `append` and, if the store can, `subscribe`. Requests are validated before they get there, and what the store does not report in `CAPABILITIES` is answered with `501`. That includes appending events with an id, metadata, content type or binary data that the store cannot keep.
 
 What remains for the store:
 
 - **No gaps:** an event may only become visible once no earlier position can appear anymore.
 - **Condition and append** are one atomic step.
-- **Refuse, never drop:** if the store cannot keep an `id`, `metadata` or a `contentType` other than the default, return `StoreError::Invalid`.
+- **Refuse, never drop:** if the store keeps ids, metadata or content types, but not this one, return `StoreError::Invalid`.
 - **Timeouts:** wrap calls in `bounded`.
 - **Positions** are numbers from 1. A store that counts from 0 adds one. A store whose positions are not numbers does not fit yet.
 

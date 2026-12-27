@@ -12,6 +12,7 @@ use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
 
 use crate::http::{self, Access};
+use crate::message::Software;
 use crate::store::EventStore;
 
 #[derive(Args, Debug)]
@@ -47,12 +48,13 @@ fn origin(value: &str) -> Result<HeaderValue, String> {
 /// Connects to the store and serves it until the process is told to stop.
 /// Failures are logged. Call it from an async `main`.
 pub async fn run<S: EventStore, E: Display>(
+    gateway: Software,
     options: ServerOptions,
     connect: impl Future<Output = Result<S, E>>,
 ) -> ExitCode {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).init();
-    match serve(options, connect).await {
+    match serve(gateway, options, connect).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(reason) => {
             tracing::error!("{reason}");
@@ -62,6 +64,7 @@ pub async fn run<S: EventStore, E: Display>(
 }
 
 async fn serve<S: EventStore, E: Display>(
+    gateway: Software,
     options: ServerOptions,
     connect: impl Future<Output = Result<S, E>>,
 ) -> Result<(), String> {
@@ -76,7 +79,7 @@ async fn serve<S: EventStore, E: Display>(
     let access =
         Access { append: options.allow_append, token: options.token, origins: options.allow_origins, loopback_only };
     let (stop, stopping) = watch::channel(false);
-    let router = http::router(store, access, stopping);
+    let router = http::router(gateway, store, access, stopping);
     let listener = TcpListener::bind(options.listen)
         .await
         .map_err(|error| format!("cannot listen on {}: {error}", options.listen))?;

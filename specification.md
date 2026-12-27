@@ -21,6 +21,18 @@ Paths are relative to a base URL. Each event store MUST have a base URL of its o
 
 A server MUST answer a request that needs a missing capability with `501` and the problem `not-supported`. It MUST NOT emulate the capability incorrectly or ignore the option.
 
+### What the server tells about itself
+
+`GET /` names the version of this specification, the server and the store, what is supported and, optionally, limits. Clients MUST decide by `capabilities` what they can do, not by the name of the server or the store.
+
+- `server` is the software that answers the requests, such as a gateway. `store` is the event store behind it. A store that offers the interface itself names itself in both.
+- The capabilities `append`, `idempotentAppend`, `readBackwards` and `subscribe` tell which requests the server answers.
+- The capabilities `eventId`, `metadata`, `contentType` and `binaryData` tell what the store keeps of an event. They do not depend on `append`, so that a client of a read-only server knows what to expect, too.
+- A server that reports `idempotentAppend` MUST also report `append` and `eventId`.
+- `limits.pageSize` is the most events a page holds. `limits.requestBytes` is the largest request body the server accepts. The store may have a lower limit, for example for a single event.
+
+There is no endpoint of its own for health checks. `GET /` MAY succeed while the store cannot be reached. `GET /head` has to ask the store, and is answered with `503` then.
+
 ## Messages
 
 - Request bodies MUST be `application/json`. A server MUST reject any other content type with `415`.
@@ -39,7 +51,11 @@ A position is an opaque, non-empty string, even if the store uses numbers.
 
 Event data is opaque to the server. An event has either `data`, for valid UTF-8, or `dataBase64`, for anything else. A server MUST return the bytes that were appended, unchanged. JSON payloads are therefore JSON text inside a string.
 
-`tags` is always present, even if it is empty. `id`, `metadata` and `recordedAt` are optional. A server that cannot store an `id` or `metadata` sent by a client MUST reject the append with `400` rather than drop them.
+`tags` is always present, even if it is empty. `id`, `metadata` and `recordedAt` are optional. A server MUST return `id` and `metadata` as they were appended, and MUST NOT silently drop anything:
+
+- Without the capability `eventId` or `metadata`, it rejects an append of events with an `id` or with `metadata` that is not empty, as it does for every missing capability.
+- Without the capability `binaryData`, it rejects an append of events whose data is not valid UTF-8. It MUST still accept `dataBase64` if the decoded data is valid UTF-8.
+- With the capability, it MAY still reject a single value that the store cannot hold, with `400`.
 
 ### Content type of event data
 
@@ -55,7 +71,7 @@ If `contentType` is left out, a default applies that depends on the original byt
 - A server MUST NOT check whether the data matches the content type. A client MUST cope with data that does not, for example by showing it as plain text.
 - A server MUST return the `contentType` that was sent. If it equals the default, the server MAY leave it out, and it MAY add the default where none was sent.
 - A server MAY keep the content type wherever its store has room, such as in the store's metadata. It MUST then return it as `contentType` and not in `metadata`.
-- A server that cannot keep content types MUST accept the default and reject any other with `400`.
+- A server without the capability `contentType` MUST accept the default. It rejects any other content type, as it does for every missing capability.
 - A server that knows the content type of an event that was not appended through this interface SHOULD return it.
 
 ### Queries
@@ -69,7 +85,7 @@ If `contentType` is left out, a default applies that depends on the original byt
 `POST /read` returns events in the order of their positions, or in reverse with `backwards`.
 
 - `after` is exclusive in both directions. Backwards, it returns only events before that position.
-- The server chooses the page size if `limit` is left out, and MAY return fewer events than `limit`.
+- The server chooses the page size if `limit` is left out, and MAY return fewer events than `limit`. It MUST NOT return more than `limits.pageSize`, if it reports that, and MUST NOT reject a higher `limit`.
 - `next` MUST be non-null if further matching events exist. A client requests the next page with the same request and `after` set to `next`. That page MAY be empty.
 
 ### No gaps

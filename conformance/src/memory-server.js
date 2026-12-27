@@ -56,7 +56,17 @@ export function memoryServer({
   faults = [],
   keepAliveMs = 15_000,
 } = {}) {
-  const able = { append: true, idempotentAppend: true, readBackwards: true, subscribe: true, ...capabilities };
+  const able = {
+    append: true,
+    idempotentAppend: true,
+    readBackwards: true,
+    subscribe: true,
+    eventId: true,
+    metadata: true,
+    contentType: true,
+    binaryData: true,
+    ...capabilities,
+  };
   const broken = (fault) => faults.includes(fault);
   const log = [];
   const listeners = new Set();
@@ -73,6 +83,15 @@ export function memoryServer({
   const head = () => (log.length === 0 ? null : position(log.length - 1));
   const need = (capability) => {
     if (!able[capability]) throw new Problem(501, 'not-supported', 'Not supported', `${capability} is not available`);
+  };
+  /** Rejects what the store cannot keep of an event. */
+  const needToKeep = (event) => {
+    const binary = event.dataBase64 !== undefined;
+    const standard = binary ? 'application/octet-stream' : 'application/json';
+    if (event.id !== undefined) need('eventId');
+    if (Object.keys(event.metadata ?? {}).length > 0) need('metadata');
+    if ((event.contentType ?? standard).toLowerCase() !== standard) need('contentType');
+    if (binary) need('binaryData');
   };
   const parse = (schema, body) => {
     const reason = mismatch(schema, body);
@@ -104,6 +123,7 @@ export function memoryServer({
 
   async function append({ events, condition }) {
     const added = events.map(normalise);
+    if (!broken('ignored-capabilities')) added.forEach(needToKeep);
     if (condition) {
       const after = condition.after === undefined ? -1 : indexOf(condition.after);
       const found = log.slice(after + 1).filter(({ event }) => matches(condition.failIfEventsMatch, event));
@@ -176,7 +196,14 @@ export function memoryServer({
     const { pathname } = new URL(request.url, 'http://localhost');
     switch (`${request.method} ${pathname}`) {
       case 'GET /':
-        return { protocol: 'dcb-http-api', version: '0.1', store: { name: 'Memory' }, capabilities: able };
+        return {
+          protocol: 'dcb-http-api',
+          version: '0.1',
+          server: { name: 'Memory' },
+          store: { name: 'Memory' },
+          capabilities: able,
+          limits: { pageSize: broken('wrong-limit') ? 1 : PAGE, requestBytes: MAX_BODY },
+        };
       case 'GET /head':
         return { head: head() };
       case 'POST /read':
