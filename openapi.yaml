@@ -34,7 +34,7 @@ paths:
       summary: Describe the store and what it supports
       responses:
         '200':
-          description: Protocol version, store and capabilities.
+          description: Protocol version, server, store, capabilities and limits.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/StoreInfo' }
@@ -44,12 +44,18 @@ paths:
                   value:
                     protocol: dcb-http-api
                     version: '0.1'
+                    server: { name: dcb-http-api-umadb, version: 0.1.0 }
                     store: { name: UmaDB, version: 0.8.7 }
                     capabilities:
                       append: false
                       idempotentAppend: false
                       readBackwards: true
                       subscribe: true
+                      eventId: true
+                      metadata: true
+                      contentType: true
+                      binaryData: true
+                    limits: { pageSize: 1000, requestBytes: 8388608 }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '503': { $ref: '#/components/responses/StoreUnavailable' }
@@ -470,28 +476,45 @@ components:
           description: Exclusive. If left out, the stream starts with the first event.
     StoreInfo:
       type: object
-      required: [protocol, version, store, capabilities]
+      required: [protocol, version, server, store, capabilities]
       properties:
         protocol: { const: dcb-http-api }
         version:
           type: string
           pattern: '^\d+\.\d+$'
           description: The version of this specification.
+        server:
+          $ref: '#/components/schemas/Software'
+          description: What answers the requests, such as a gateway.
         store:
-          type: object
-          required: [name]
-          properties:
-            name: { type: string }
-            version: { type: string }
+          $ref: '#/components/schemas/Software'
+          description: The event store. The same as `server` if the store offers the interface itself.
         capabilities: { $ref: '#/components/schemas/Capabilities' }
+        limits: { $ref: '#/components/schemas/Limits' }
+    Software:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1 }
+        version: { type: string, description: Left out if it is not known. }
     Capabilities:
       type: object
-      required: [append, idempotentAppend, readBackwards, subscribe]
+      required: [append, idempotentAppend, readBackwards, subscribe, eventId, metadata, contentType, binaryData]
       properties:
         append: { type: boolean, description: '`POST /append` is available.' }
         idempotentAppend: { type: boolean, description: A repeated conditional append is recognised by its event ids. }
         readBackwards: { type: boolean, description: '`POST /read` accepts `backwards`.' }
         subscribe: { type: boolean, description: '`POST /subscribe` is available.' }
+        eventId: { type: boolean, description: The store keeps the `id` of an event. }
+        metadata: { type: boolean, description: The store keeps the `metadata` of an event. }
+        contentType: { type: boolean, description: The store keeps a `contentType` other than the default. }
+        binaryData: { type: boolean, description: The store keeps event data that is not valid UTF-8. }
+    Limits:
+      type: object
+      description: What is left out is not limited or not known.
+      properties:
+        pageSize: { type: integer, minimum: 1, description: The most events a page holds. A higher `limit` is lowered to it. }
+        requestBytes: { type: integer, minimum: 1, description: The largest request body the server accepts. }
     Problem:
       type: object
       description: Problem Details as defined by RFC 9457.

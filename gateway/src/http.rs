@@ -23,8 +23,8 @@ use tokio::sync::watch;
 use tower_http::cors::CorsLayer;
 
 use crate::message::{
-    AppendRequest, AppendResponse, Head, InfoCapabilities, Object, Position, ReadRequest, ReadResponse, SequencedEvent,
-    Store, StoreInfo, SubscribeRequest,
+    AppendRequest, AppendResponse, Head, InfoCapabilities, Limits, Object, Position, ReadRequest, ReadResponse,
+    SequencedEvent, Software, Store, StoreInfo, SubscribeRequest,
 };
 use crate::store::{EventStore, Page, Selection, StoreError};
 
@@ -149,6 +149,7 @@ pub struct Access {
 }
 
 struct Gateway<S> {
+    software: Software,
     store: S,
     append: bool,
     stopping: watch::Receiver<bool>,
@@ -159,7 +160,7 @@ type Answer<T> = Result<Json<T>, Problem>;
 
 /// `stopping` turns true when the server shuts down, which ends the
 /// subscriptions.
-pub fn router<S: EventStore>(store: S, access: Access, stopping: watch::Receiver<bool>) -> Router {
+pub fn router<S: EventStore>(software: Software, store: S, access: Access, stopping: watch::Receiver<bool>) -> Router {
     let Access { append, token, origins, loopback_only } = access;
     let token: Option<Arc<str>> = token.map(Into::into);
     let mut router = Router::new()
@@ -174,7 +175,7 @@ pub fn router<S: EventStore>(store: S, access: Access, stopping: watch::Receiver
             Problem::new(StatusCode::METHOD_NOT_ALLOWED, "method-not-allowed", "Method not allowed")
         })
         .layer(DefaultBodyLimit::max(MAX_BODY))
-        .with_state(Arc::new(Gateway { store, append, stopping }))
+        .with_state(Arc::new(Gateway { software, store, append, stopping }))
         .layer(middleware::from_fn(move |request, next| authorize(token.clone(), request, next)));
     if !origins.is_empty() {
         // Outside the check of the token: a browser's preflight carries none.
@@ -221,13 +222,19 @@ async fn info<S: EventStore>(State(gateway): Shared<S>) -> Json<StoreInfo> {
     Json(StoreInfo {
         protocol: "dcb-http-api",
         version: "0.1",
+        server: gateway.software,
         store: Store { name: S::NAME, version: gateway.store.version().await },
         capabilities: InfoCapabilities {
             append: gateway.append,
             idempotent_append: gateway.append && S::CAPABILITIES.idempotent_append,
             read_backwards: S::CAPABILITIES.read_backwards,
             subscribe: S::CAPABILITIES.subscribe,
+            event_id: S::CAPABILITIES.event_id,
+            metadata: S::CAPABILITIES.metadata,
+            content_type: S::CAPABILITIES.content_type,
+            binary_data: S::CAPABILITIES.binary_data,
         },
+        limits: Limits { page_size: MAX_PAGE, request_bytes: MAX_BODY },
     })
 }
 
@@ -263,6 +270,9 @@ async fn append_events<S: EventStore>(State(gateway): Shared<S>, request: Reques
         return Err(Problem::not_supported("this gateway is read-only"));
     }
     let Body(AppendRequest { events, condition }) = Body::from_request(request, &()).await?;
+    if let Some(what) = events.iter().find_map(|event| event.unsupported(&S::CAPABILITIES)) {
+        return Err(Problem::not_supported(format!("{} cannot keep {what}", S::NAME)));
+    }
     Ok(Json(AppendResponse {
         position: gateway.store.append(events, condition.map(|Object(condition)| condition)).await?,
     }))

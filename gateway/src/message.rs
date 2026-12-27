@@ -12,6 +12,8 @@ use serde::de::value::MapAccessDeserializer;
 use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::store::Capabilities;
+
 /// `null` is not the same as a member that is left out.
 fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
     T::deserialize(deserializer).map(Some)
@@ -207,6 +209,24 @@ struct RawEvent {
     metadata: BTreeMap<String, String>,
 }
 
+impl Event {
+    /// The first thing about the event that a store with these capabilities
+    /// cannot keep.
+    pub(crate) fn unsupported(&self, capabilities: &Capabilities) -> Option<&'static str> {
+        let text = std::str::from_utf8(&self.data).is_ok();
+        let default = if text { "application/json" } else { "application/octet-stream" };
+        let other_type = self.content_type.as_deref().is_some_and(|value| !value.eq_ignore_ascii_case(default));
+        [
+            (self.id.is_some() && !capabilities.event_id, "event ids"),
+            (!self.metadata.is_empty() && !capabilities.metadata, "metadata"),
+            (other_type && !capabilities.content_type, "content types other than the default"),
+            (!text && !capabilities.binary_data, "data that is not valid UTF-8"),
+        ]
+        .into_iter()
+        .find_map(|(lacking, what)| lacking.then_some(what))
+    }
+}
+
 impl TryFrom<Object<RawEvent>> for Event {
     type Error = String;
 
@@ -297,8 +317,25 @@ pub struct AppendResponse {
 pub struct StoreInfo {
     pub protocol: &'static str,
     pub version: &'static str,
+    pub server: Software,
     pub store: Store,
     pub capabilities: InfoCapabilities,
+    pub limits: Limits,
+}
+
+/// The gateway itself, as `GET /` names it. Pass `env!("CARGO_PKG_NAME")` and
+/// `env!("CARGO_PKG_VERSION")`.
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Software {
+    pub name: &'static str,
+    pub version: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Limits {
+    pub page_size: u32,
+    pub request_bytes: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -315,6 +352,10 @@ pub struct InfoCapabilities {
     pub idempotent_append: bool,
     pub read_backwards: bool,
     pub subscribe: bool,
+    pub event_id: bool,
+    pub metadata: bool,
+    pub content_type: bool,
+    pub binary_data: bool,
 }
 
 #[cfg(test)]
@@ -362,6 +403,43 @@ mod tests {
         assert_eq!(read(json!({"type": "T", "tags": [], "dataBase64": "w6Q="})), text);
         let binary = json!({"type": "T", "tags": [], "dataBase64": "/w==", "contentType": "image/png"});
         assert_eq!(read(binary.clone()), binary);
+    }
+
+    #[test]
+    fn what_the_store_cannot_keep_is_named() {
+        let nothing = Capabilities {
+            idempotent_append: false,
+            read_backwards: false,
+            subscribe: false,
+            event_id: false,
+            metadata: false,
+            content_type: false,
+            binary_data: false,
+        };
+        let everything =
+            Capabilities { event_id: true, metadata: true, content_type: true, binary_data: true, ..nothing };
+        let event = |members: serde_json::Value| {
+            let mut event = json!({"type": "T", "tags": []});
+            event.as_object_mut().unwrap().extend(members.as_object().unwrap().clone());
+            from_value::<Event>(event).unwrap()
+        };
+        for plain in [
+            json!({"data": "a"}),
+            json!({"dataBase64": "w6Q="}),
+            json!({"data": "a", "metadata": {}}),
+            json!({"data": "a", "contentType": "application/json"}),
+        ] {
+            assert_eq!(event(plain.clone()).unsupported(&nothing), None, "{plain}");
+        }
+        for (special, what) in [
+            (json!({"data": "a", "id": "1"}), "event ids"),
+            (json!({"data": "a", "metadata": {"a": "b"}}), "metadata"),
+            (json!({"data": "a", "contentType": "text/plain"}), "content types other than the default"),
+            (json!({"dataBase64": "/w=="}), "data that is not valid UTF-8"),
+        ] {
+            assert_eq!(event(special.clone()).unsupported(&nothing), Some(what), "{special}");
+            assert_eq!(event(special.clone()).unsupported(&everything), None, "{special}");
+        }
     }
 
     #[test]

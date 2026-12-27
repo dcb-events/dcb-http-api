@@ -32,6 +32,25 @@ test('a read-only server passes what applies to it', async () => {
   assert.ok(named(all, 'passed').includes('missing capabilities are answered with 501'));
 });
 
+const keepsLittle = {
+  idempotentAppend: false,
+  eventId: false,
+  metadata: false,
+  contentType: false,
+  binaryData: false,
+};
+test('a server that keeps only the basics passes', async () => {
+  const all = await results({ capabilities: keepsLittle });
+  assert.deepEqual(all.filter((result) => result.status === 'failed'), []);
+  assert.ok(named(all, 'passed').includes('what the store cannot keep is rejected, never dropped'));
+});
+
+test('accepting what the store cannot keep is noticed', async () => {
+  const only = 'what the store cannot keep is rejected, never dropped';
+  const [result] = await results({ capabilities: keepsLittle, faults: ['ignored-capabilities'] }, { only });
+  assert.equal(result.status, 'failed');
+});
+
 const noticed = {
   lenient: 'invalid reads are rejected',
   'any-content-type': 'other content types are rejected',
@@ -39,8 +58,9 @@ const noticed = {
   'no-next': 'pages are complete and free of duplicates',
   'result-head': 'a read returns the head of the store, not of its result',
   'parsed-data': 'event data is returned unchanged',
-  'dropped-metadata': 'id and metadata are kept or rejected, never dropped',
-  'dropped-content-type': 'the content type is kept or rejected, never dropped',
+  'dropped-metadata': 'id and metadata are returned',
+  'dropped-content-type': 'the content type is returned',
+  'wrong-limit': 'a page holds no more events than the server says',
   'ignored-condition': 'a condition without after fails if any event matches',
   'racy-condition': 'of concurrent appends under one condition, exactly one succeeds',
   'split-append': 'no event appears behind one already read',

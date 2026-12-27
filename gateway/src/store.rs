@@ -33,13 +33,21 @@ impl fmt::Display for StoreError {
 
 impl std::error::Error for StoreError {}
 
-/// What the store can do beyond reading forwards and appending.
+/// What the store can do beyond reading forwards and appending, and what it
+/// keeps of an event beyond its type, tags and textual data.
 #[derive(Clone, Copy, Debug)]
 pub struct Capabilities {
-    /// Whether a repeated append is recognised by the ids of its events.
+    /// Whether a repeated append is recognised by the ids of its events. Needs
+    /// `event_id`.
     pub idempotent_append: bool,
     pub read_backwards: bool,
     pub subscribe: bool,
+    pub event_id: bool,
+    pub metadata: bool,
+    /// Whether it keeps content types other than the default.
+    pub content_type: bool,
+    /// Whether it keeps data that is not valid UTF-8.
+    pub binary_data: bool,
 }
 
 /// Which events to read, and how many at most.
