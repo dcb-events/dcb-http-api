@@ -14,6 +14,32 @@ flowchart LR
 > [!WARNING]
 > Version 0.1 is a draft and may change without notice.
 
+## Tools
+
+These work with any event store that offers the DCB HTTP API:
+
+| Tool | What it does |
+| --- | --- |
+| [DCB Explorer](https://github.com/bwaidelich/dcb-explorer) | Browse and query events in the browser, and show projections on a dashboard |
+| [DCB Runtime](https://github.com/bwaidelich/dcb-runtime) | Run DCB models as an HTTP API against a real event store |
+
+**Is your tool missing?** [Add it to this list](https://github.com/dcb-events/dcb-http-api/edit/main/README.md) with a pull request: one row with a link and a short description.
+
+## Adapters
+
+These offer the DCB HTTP API for an event store:
+
+| Event store | Adapter | Kind |
+| --- | --- | --- |
+| [Axon Server](https://www.axoniq.io/server) | [dcb-http-api-axonserver](https://github.com/bwaidelich/dcb-http-api-axonserver) | Gateway |
+| [EventSourcingDB](https://www.eventfoundation.io/products/eventsourcingdb) | [dcb-http-api-eventsourcingdb](https://github.com/bwaidelich/dcb-http-api-eventsourcingdb) | Gateway |
+| [PostgreSQL](https://www.postgresql.org) (events in a table) | [dcb-http-api-postgres](https://github.com/bwaidelich/dcb-http-api-postgres) | Gateway |
+| [Tephra](https://tephra.tqwewe.com) | [dcb-http-api-tephra](https://github.com/bwaidelich/dcb-http-api-tephra) | Gateway |
+| [UmaDB](https://umadb.io) | [dcb-http-api-umadb](https://github.com/bwaidelich/dcb-http-api-umadb) | Gateway |
+| [wwwision/dcb-eventstore](https://github.com/bwaidelich/dcb-eventstore) (PHP) | [dcb-eventstore-http-server](https://github.com/bwaidelich/dcb-eventstore-http-server) | PSR-15 request handler |
+
+**Is your adapter missing, or does your store offer the API itself?** [Add it to this list](https://github.com/dcb-events/dcb-http-api/edit/main/README.md) with a pull request: one row, in alphabetical order. [Implement a server](#implement-a-server) explains how to build one.
+
 ## What is in this repository
 
 | | |
@@ -23,7 +49,7 @@ flowchart LR
 | [`conformance`](conformance) | Tests that check any server against the specification, and a small server to develop clients with. |
 | [`gateway`](gateway) | A Rust library to build gateways with. It only lacks the event store. |
 
-Everything here is independent of a concrete store. Gateways for concrete stores and other implementations live in repositories of their own.
+Everything here is independent of a concrete store. [Adapters](#adapters) for concrete stores and [tools](#tools) live in repositories of their own.
 
 ## The interface at a glance
 
@@ -191,7 +217,7 @@ Everyone is welcome to take part, especially authors of event stores and of tool
 - *small*: what a client can do well enough with the existing endpoints is not added.
 - *testable*: a rule that a client can observe gets a conformance check.
 
-**Pull requests** for typos, bugs and clearer wording need no issue. For all of them:
+**Pull requests** for typos, bugs, clearer wording and new entries in the lists of [tools](#tools) and [adapters](#adapters) need no issue. For all of them:
 
 - Keep to one topic and explain why the change is needed.
 - Change `specification.md`, `openapi.yaml` and the conformance tests together, so that they never contradict each other. A new check needs a fault in the memory server that it notices.
