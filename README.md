@@ -99,7 +99,15 @@ The [walkthrough](docs/walkthrough.md) goes on from here: append events, protect
 | `POST /append` | Append events, optionally under a condition |
 | `POST /subscribe` | Stream past and new events |
 
-Appending, subscribing and reading backwards are optional. `GET /` tells what a server supports.
+## Scope
+
+The API is a common core of what DCB event stores offer, plus optional capabilities. It is not a superset of their features.
+
+- **Always available:** reading the events that match a query, and the position of the last event.
+- **Optional:** appending events, subscribing, reading backwards, and keeping details such as event ids and metadata. `GET /` tells what a server supports.
+- **Not included:** features that are specific to one store, as well as projections, deleting events, transactions, and lists of all event types or tags.
+
+It is meant for tools and applications that should work with more than one event store. It does not replace a store's own API and clients, which can offer more.
 
 ## Learn more
 
