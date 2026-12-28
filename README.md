@@ -1,8 +1,8 @@
 # DCB HTTP API
 
-An HTTP interface for event stores that comply with the [DCB specification](https://dcb.events/specification/).
+**One HTTP interface for every [DCB](https://dcb.events) event store.**
 
-Every event store has a protocol and client libraries of its own. A tool that works with events therefore has to be built again for each of them. With this interface it is built once and works with any store that offers it, either itself or through a gateway in front of it.
+Every event store has a protocol of its own, so tools have to be built again for each of them. With this API, a tool is built once and works with all of them.
 
 ```mermaid
 flowchart LR
@@ -14,33 +14,35 @@ flowchart LR
 > [!WARNING]
 > Version 0.1 is a draft and may change without notice.
 
-## What is in this repository
+## Tools
 
-| | |
+These work with any event store that offers the DCB HTTP API:
+
+| Tool | What it does |
 | --- | --- |
-| [`specification.md`](specification.md) | The rules. Read this first if you implement a server or a client. |
-| [`openapi.yaml`](openapi.yaml) | The messages, as an OpenAPI 3.1 description. |
-| [`conformance`](conformance) | Tests that check any server against the specification, and a small server to develop clients with. |
-| [`gateway`](gateway) | A Rust library to build gateways with. It only lacks the event store. |
+| [DCB Explorer](https://github.com/bwaidelich/dcb-explorer) | Browse and query events in the browser, and show projections on a dashboard |
+| [DCB Runtime](https://github.com/bwaidelich/dcb-runtime) | Run DCB models as an HTTP API against a real event store |
 
-Everything here is independent of a concrete store. Gateways for concrete stores and other implementations live in repositories of their own.
+**Is your tool missing?** [Add it to this list](https://github.com/dcb-events/dcb-http-api/edit/main/README.md) with a pull request: one row with a link and a short description. See also [how to build a tool](docs/clients.md).
 
-## The interface at a glance
+## Adapters
 
-| Endpoint | Purpose |
-| --- | --- |
-| `GET /` | Describe the server, the store, its capabilities and limits |
-| `GET /head` | Position of the last event |
-| `POST /read` | Read events that match a query, one page at a time |
-| `GET /events/{position}` | Read one event |
-| `POST /append` | Append events, optionally under a condition |
-| `POST /subscribe` | Stream past and new events (Server-Sent Events) |
+These make an event store available through the DCB HTTP API:
 
-Appending, subscribing and reading backwards are optional, and not every store keeps event ids, metadata, content types or binary data. `GET /` tells what a server supports.
+| Event store | Adapter | Kind |
+| --- | --- | --- |
+| [Axon Server](https://www.axoniq.io/server) | [dcb-http-api-axonserver](https://github.com/bwaidelich/dcb-http-api-axonserver) | Gateway |
+| [EventSourcingDB](https://www.eventfoundation.io/products/eventsourcingdb) | [dcb-http-api-eventsourcingdb](https://github.com/bwaidelich/dcb-http-api-eventsourcingdb) | Gateway |
+| [PostgreSQL](https://www.postgresql.org) (events in a table) | [dcb-http-api-postgres](https://github.com/bwaidelich/dcb-http-api-postgres) | Gateway |
+| [Tephra](https://tephra.tqwewe.com) | [dcb-http-api-tephra](https://github.com/bwaidelich/dcb-http-api-tephra) | Gateway |
+| [UmaDB](https://umadb.io) | [dcb-http-api-umadb](https://github.com/bwaidelich/dcb-http-api-umadb) | Gateway |
+| [wwwision/dcb-eventstore](https://github.com/bwaidelich/dcb-eventstore) (PHP) | [dcb-eventstore-http-server](https://github.com/bwaidelich/dcb-eventstore-http-server) | PSR-15 request handler |
+
+**Is your adapter missing, or does your store offer the API itself?** [Add it to this list](https://github.com/dcb-events/dcb-http-api/edit/main/README.md) with a pull request: one row, in alphabetical order. See also [how to build an adapter](docs/adapters.md).
 
 ## Try it
 
-The included server keeps its events in memory. It needs Node.js 22 or later.
+Start a server with a few sample events. It needs Node.js 22 or later:
 
 ```bash
 git clone https://github.com/dcb-events/dcb-http-api
@@ -49,9 +51,7 @@ npm install
 npm run memory-server -- --sample
 ```
 
-`--sample` fills it with a few events about courses and students. The following commands build on each other.
-
-**Read** the latest event that says something about the capacity of course `c1`:
+In a second terminal, ask it for the latest event about the capacity of course `c1` (needs curl 7.82 or later):
 
 ```bash
 curl http://127.0.0.1:8080/read --json '{
@@ -62,6 +62,9 @@ curl http://127.0.0.1:8080/read --json '{
   "limit": 1
 }'
 ```
+
+<details>
+<summary>Show the response</summary>
 
 ```json
 {
@@ -81,126 +84,37 @@ curl http://127.0.0.1:8080/read --json '{
 }
 ```
 
-`data` is a string because the payload is opaque to the server. `next` leads to the next page, and `head` is the position of the last event in the whole store.
+</details>
 
-**Append** an event based on what was read. The condition makes the append fail if the capacity has changed since, that is, after `head`:
+The [walkthrough](docs/walkthrough.md) goes on from here: append events, protect them with a condition and subscribe to new ones.
 
-```bash
-curl http://127.0.0.1:8080/append --json '{
-  "events": [
-    { "type": "CourseCapacityChanged", "tags": ["course:c1"], "data": "{\"courseId\":\"c1\",\"capacity\":15}" }
-  ],
-  "condition": {
-    "failIfEventsMatch": {
-      "items": [{ "types": ["CourseDefined", "CourseCapacityChanged"], "tags": ["course:c1"] }]
-    },
-    "after": "p10"
-  }
-}'
-```
+## The API at a glance
 
-```json
-{ "position": "p11" }
-```
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /` | What the server supports |
+| `GET /head` | Position of the last event |
+| `POST /read` | Read events that match a query |
+| `GET /events/{position}` | Read one event |
+| `POST /append` | Append events, optionally under a condition |
+| `POST /subscribe` | Stream past and new events |
 
-**Append again** on the basis of the same, now outdated, read. The server refuses:
+Appending, subscribing and reading backwards are optional. `GET /` tells what a server supports.
 
-```bash
-curl http://127.0.0.1:8080/append --json '{
-  "events": [
-    { "type": "CourseCapacityChanged", "tags": ["course:c1"], "data": "{\"courseId\":\"c1\",\"capacity\":20}" }
-  ],
-  "condition": {
-    "failIfEventsMatch": {
-      "items": [{ "types": ["CourseDefined", "CourseCapacityChanged"], "tags": ["course:c1"] }]
-    },
-    "after": "p10"
-  }
-}'
-```
+## Learn more
 
-```json
-{
-  "type": "https://dcb.events/http-api/problems/append-condition-failed",
-  "title": "Append condition failed",
-  "status": 409
-}
-```
+| I want to | Start here |
+| --- | --- |
+| try all requests | [Walkthrough](docs/walkthrough.md) |
+| build a tool or client | [Build a tool or client](docs/clients.md), [OpenAPI description](openapi.yaml) |
+| connect an event store | [Build an adapter](docs/adapters.md), [Rust library for gateways](gateway) |
+| check my server | [Conformance tests](conformance) |
+| know the exact rules | [Specification](specification.md) |
 
-**Subscribe** to everything after `p10`. The stream stays open and sends new events as they are appended:
+## Contribute
 
-```bash
-curl --no-buffer http://127.0.0.1:8080/subscribe --json '{ "after": "p10" }'
-```
-
-```text
-event: event
-id: p11
-data: {"position":"p11","recordedAt":"2026-12-23T12:00:00.000Z","event":{"type":"CourseCapacityChanged","tags":["course:c1"],"data":"{\"courseId\":\"c1\",\"capacity\":15}"}}
-```
-
-`--json` needs curl 7.82 or later.
-
-## Build a client
-
-Most generators for OpenAPI 3.1 can turn [`openapi.yaml`](openapi.yaml) into types or a client. For TypeScript, for example:
-
-```bash
-npx openapi-typescript https://raw.githubusercontent.com/dcb-events/dcb-http-api/main/openapi.yaml -o dcb-http-api.d.ts
-```
-
-To develop against the memory server from a web page, allow the origin of the page:
-
-```bash
-npm run memory-server -- --sample --allow-origin http://localhost:5173
-```
-
-The sample events include the less common cases: other content types, binary data, metadata and data that is not the JSON it claims to be. `--read-only` and `--token` show how the client copes with a server that cannot append or that requires a token.
-
-These rules are easy to miss:
-
-- Decide by the `capabilities` in `GET /` what you offer, never by the name of the store.
-- Positions are opaque strings. Do not parse, compare or calculate with them.
-- Follow `next` until it is `null`. A page may hold fewer events than `limit`, or none.
-- Use the `head` of the *first* page as `after` of an append condition, not the position of the last event you read.
-- Browsers cannot use `EventSource` for `/subscribe`, because it cannot send a body. Read the stream with `fetch`.
-
-## Implement a server
-
-1. Read the [specification](specification.md). [`memory-server.js`](conformance/src/memory-server.js) shows the whole interface in one file. For a gateway in Rust, the [`gateway`](gateway) library already does the HTTP part.
-2. Start with `GET /`, `GET /head`, `POST /read` and `GET /events/{position}`. Report everything else as unsupported in `GET /` and answer it with `501`.
-3. Run the [conformance tests](conformance) against a store whose events do not matter, since they write to it:
-
-   ```bash
-   node src/cli.js http://127.0.0.1:8080
-   ```
-
-   Checks for capabilities that the server does not report are skipped.
-
-Pay most attention to [No gaps](specification.md#no-gaps) and [Head](specification.md#head). Clients rely on them to miss no event and to append safely.
-
-## Collaborate
-
-Everyone is welcome to take part, especially authors of event stores and of tools that work with them. Be respectful, and argue about the matter rather than the person.
-
-**Questions, problems and ideas** go into an [issue](https://github.com/dcb-events/dcb-http-api/issues). If a rule is unclear or cannot be implemented in your store, that is worth an issue too.
-
-**Changes to the interface** start with an issue, before any code. Describe the problem, who has it, and which stores could support a solution. The interface has to stay
-
-- *neutral*: nothing in it is specific to one store. What only some stores can do becomes a capability.
-- *small*: what a client can do well enough with the existing endpoints is not added.
-- *testable*: a rule that a client can observe gets a conformance check.
-
-**Pull requests** for typos, bugs and clearer wording need no issue. For all of them:
-
-- Keep to one topic and explain why the change is needed.
-- Change `specification.md`, `openapi.yaml` and the conformance tests together, so that they never contradict each other. A new check needs a fault in the memory server that it notices.
-- Say so if the change breaks existing servers or clients.
-- Run `npm run lint-spec` and `npm test` in `conformance`, and `cargo test` in `gateway` if you change it. The tests cover the suite, the memory server and the examples above.
-- A maintainer reviews and merges.
-
-Issues, pull requests and everything in this repository are in English.
+Everyone is welcome, especially authors of event stores and tools. Ask questions and share ideas in an [issue](https://github.com/dcb-events/dcb-http-api/issues), and see [how to contribute](CONTRIBUTING.md) before you open a pull request.
 
 ## License
 
-[MIT](LICENSE). By contributing, you agree that your contribution is published under the same license.
+[MIT](LICENSE)
